@@ -117,6 +117,8 @@ extern "C" bool Process(GraphDB& db, const std::string& request, std::string& re
         response = output.dump();
         return false;
     }
+    lgraph_api::Result api_result(
+        {{"i", LGraphType::INTEGER}, {"r", LGraphType::DOUBLE}, {"d", LGraphType::INTEGER}});
     auto add_amount = [](std::unordered_map<int64_t, double>& m, int64_t vid, double amount) {
         auto it = m.find(vid);
         if (it == m.end() || it->second > amount) {
@@ -137,81 +139,93 @@ extern "C" bool Process(GraphDB& db, const std::string& request, std::string& re
                 }
             }
         };
-    auto txn = db.CreateReadTxn();
-    std::vector<int16_t> deposit_id = {
-        (int16_t)txn.GetEdgeLabelId(DEPOSIT_LABEL),
-    };
-    std::vector<int16_t> edge_label_ids = {
-        (int16_t)txn.GetEdgeLabelId(TRANSFER_LABEL),
-        (int16_t)txn.GetEdgeLabelId(WITHDRAW_LABEL),
-    };
-    auto loan = txn.GetVertexByUniqueIndex(LOAN_LABEL, LOAN_ID, FieldData(id));
-    auto loan_amount = loan.GetField(LOAN_AMOUNT).AsDouble();
-    auto vit = txn.GetVertexIterator();
-    std::unordered_map<int64_t, std::unordered_map<std::string, std::pair<double, size_t>>>
-        merged_in;
-    std::unordered_map<int64_t, double> min_amount;
-    std::unordered_set<int64_t> src_set, dst_set;
-
-    for (auto deposit =
-             LabeledOutEdgeIterator(loan.GetOutEdgeIterator(), loan.GetId(), 0, deposit_id, limit);
-         deposit.IsValid(); deposit.Next()) {
-        auto timestamp = deposit.Eit().GetField(TIMESTAMP).AsInt64();
-        auto amount = deposit.Eit().GetField(AMOUNT).AsDouble();
-        if (timestamp > start_time && timestamp < end_time) {
-            auto dst = deposit.Eit().GetDst();
-            src_set.emplace(dst);
-            add_amount(min_amount, dst, amount);
+    try {
+        auto txn = db.CreateReadTxn();
+        std::vector<int16_t> deposit_id = {
+            (int16_t)txn.GetEdgeLabelId(DEPOSIT_LABEL),
+        };
+        std::vector<int16_t> edge_label_ids = {
+            (int16_t)txn.GetEdgeLabelId(TRANSFER_LABEL),
+            (int16_t)txn.GetEdgeLabelId(WITHDRAW_LABEL),
+        };
+        auto loan = txn.GetVertexByUniqueIndex(LOAN_LABEL, LOAN_ID, FieldData(id));
+        if (!loan.IsValid()) {
+            response = api_result.Dump();
+            return true;
         }
-    }
-    for (size_t i = 1; i <= 3; i++) {
-        for (auto& vid : src_set) {
-            vit.Goto(vid);
-            for (auto eit = LabeledOutEdgeIterator(vit.GetOutEdgeIterator(), vit.GetId(), 0,
-                                                   edge_label_ids, limit);
-                 eit.IsValid(); eit.Next()) {
-                auto timestamp = eit.Eit().GetField(TIMESTAMP).AsInt64();
-                auto amount = eit.Eit().GetField(AMOUNT).AsDouble();
-                auto dst_vid = eit.Eit().GetDst();
-                if (timestamp > start_time && timestamp < end_time) {
-                    add_amount(min_amount, dst_vid, amount);
-                    add_dst(merged_in, min_amount, dst_vid, vid, eit.Eit().GetUid().ToString(),
-                            amount, threshold, i);
+        auto loan_amount = loan.GetField(LOAN_AMOUNT).AsDouble();
+        auto vit = txn.GetVertexIterator();
+        std::unordered_map<int64_t, std::unordered_map<std::string, std::pair<double, size_t>>>
+            merged_in;
+        std::unordered_map<int64_t, double> min_amount;
+        std::unordered_set<int64_t> src_set, dst_set;
 
-                    dst_set.emplace(dst_vid);
-                }
+        for (auto deposit =
+                 LabeledOutEdgeIterator(loan.GetOutEdgeIterator(), loan.GetId(), 0, deposit_id, limit);
+             deposit.IsValid(); deposit.Next()) {
+            auto timestamp = deposit.Eit().GetField(TIMESTAMP).AsInt64();
+            auto amount = deposit.Eit().GetField(AMOUNT).AsDouble();
+            if (timestamp > start_time && timestamp < end_time) {
+                auto dst = deposit.Eit().GetDst();
+                src_set.emplace(dst);
+                add_amount(min_amount, dst, amount);
             }
         }
-        std::swap(src_set, dst_set);
-        dst_set.clear();
-    }
-    // ratio, hop, dst
-    std::vector<std::tuple<double, size_t, int64_t>> result;
-    for (auto& kv1 : merged_in) {
-        double sum = 0;
-        size_t hop = std::numeric_limits<size_t>::max();
-        vit.Goto(kv1.first);
-        for (auto& kv2 : kv1.second) {
-            sum += kv2.second.first;
-            hop = std::min(kv2.second.second + 1, hop);
+        for (size_t i = 1; i <= 3; i++) {
+            for (auto& vid : src_set) {
+                vit.Goto(vid);
+                for (auto eit = LabeledOutEdgeIterator(vit.GetOutEdgeIterator(), vit.GetId(), 0,
+                                                       edge_label_ids, limit);
+                     eit.IsValid(); eit.Next()) {
+                    auto timestamp = eit.Eit().GetField(TIMESTAMP).AsInt64();
+                    auto amount = eit.Eit().GetField(AMOUNT).AsDouble();
+                    auto dst_vid = eit.Eit().GetDst();
+                    if (timestamp > start_time && timestamp < end_time) {
+                        add_amount(min_amount, dst_vid, amount);
+                        add_dst(merged_in, min_amount, dst_vid, vid, eit.Eit().GetUid().ToString(),
+                                amount, threshold, i);
+
+                        dst_set.emplace(dst_vid);
+                    }
+                }
+            }
+            std::swap(src_set, dst_set);
+            dst_set.clear();
         }
-        result.emplace_back(std::round(1000.0 * sum / loan_amount) / 1000, hop,
-                            vit.GetField(ACCOUNT_ID).AsInt64());
-    }
-    std::sort(result.begin(), result.end(),
-              [=](std::tuple<double, size_t, int64_t>& l, std::tuple<double, size_t, int64_t>& r) {
-                  return std::get<1>(l) == std::get<1>(r)
-                             ? (std::get<0>(l) == std::get<0>(r) ? std::get<2>(l) < std::get<2>(r)
-                                                                 : std::get<0>(l) > std::get<0>(r))
-                             : std::get<1>(l) > std::get<1>(r);
-              });
-    lgraph_api::Result api_result(
-        {{"i", LGraphType::INTEGER}, {"r", LGraphType::DOUBLE}, {"d", LGraphType::INTEGER}});
-    for (auto& item : result) {
-        auto r = api_result.MutableRecord();
-        r->Insert("i", FieldData::Int64(std::get<2>(item)));
-        r->Insert("r", FieldData::Double(std::get<0>(item)));
-        r->Insert("d", FieldData::Int64(std::get<1>(item)));
+        // ratio, hop, dst
+        std::vector<std::tuple<double, size_t, int64_t>> result;
+        for (auto& kv1 : merged_in) {
+            double sum = 0;
+            size_t hop = std::numeric_limits<size_t>::max();
+            vit.Goto(kv1.first);
+            for (auto& kv2 : kv1.second) {
+                sum += kv2.second.first;
+                hop = std::min(kv2.second.second + 1, hop);
+            }
+            result.emplace_back(std::round(1000.0 * sum / loan_amount) / 1000, hop,
+                                vit.GetField(ACCOUNT_ID).AsInt64());
+        }
+        std::sort(result.begin(), result.end(),
+                  [=](std::tuple<double, size_t, int64_t>& l,
+                      std::tuple<double, size_t, int64_t>& r) {
+                      return std::get<1>(l) == std::get<1>(r)
+                                 ? (std::get<0>(l) == std::get<0>(r)
+                                        ? std::get<2>(l) < std::get<2>(r)
+                                        : std::get<0>(l) > std::get<0>(r))
+                                 : std::get<1>(l) > std::get<1>(r);
+                  });
+        for (auto& item : result) {
+            auto r = api_result.MutableRecord();
+            r->Insert("i", FieldData::Int64(std::get<2>(item)));
+            r->Insert("r", FieldData::Double(std::get<0>(item)));
+            r->Insert("d", FieldData::Int64(std::get<1>(item)));
+        }
+    } catch (std::exception& e) {
+        response = api_result.Dump();
+        return true;
+    } catch (...) {
+        response = api_result.Dump();
+        return true;
     }
     response = api_result.Dump();
     return true;

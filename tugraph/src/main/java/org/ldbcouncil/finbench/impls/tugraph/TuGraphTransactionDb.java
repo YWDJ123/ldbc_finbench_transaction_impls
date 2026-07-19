@@ -169,12 +169,12 @@ public class TuGraphTransactionDb extends Db {
                 ResultReporter resultReporter) throws DbException {
             try {
                 TuGraphDbRpcClient client = dbConnectionState.popClient();
-                String cypher = "MATCH (src:Account{id:%d}), (dst:Account{id:%d}) CALL algo.shortestPath( src, dst, { direction: 'PointingRight', relationshipQuery:'transfer', edgeFilter: { timestamp: { smaller_than: %d, greater_than: %d } } } ) YIELD nodeCount RETURN nodeCount - 1 AS len;";
+                String cypher = "CALL plugin.cpp.tcr3({ srcId: %d, dstId: %d, startTime: %d, endTime: %d });";
                 long startTime = cr3.getStartTime().getTime();
                 long endTime = cr3.getEndTime().getTime();
                 cypher = String.format(
                         cypher,
-                        cr3.getId1(), cr3.getId2(), endTime, startTime);
+                        cr3.getId1(), cr3.getId2(), startTime, endTime);
                 String graph = "default";
                 String res = client.callCypher(cypher, graph, 0);
                 ArrayList<ComplexRead3Result> results = new ArrayList<>();
@@ -564,13 +564,13 @@ public class TuGraphTransactionDb extends Db {
                 ResultReporter resultReporter) throws DbException {
             try {
                 TuGraphDbRpcClient client = dbConnectionState.popClient();
-                String cypher = "OPTIONAL MATCH (n:Account{id:%d})<-[e:transfer]-(m:Account) WHERE e.amount > %f AND e.timestamp > %d AND e.timestamp < %d AND m.isBlocked=true WITH count(m) * 1.0 as numM OPTIONAL MATCH (n:Account{id:%d})<-[e:transfer]-(m:Account) WITH count(m) as numIn, numM RETURN CASE WHEN numIn = 0 THEN -1 ELSE round(numM / numIn * 1000) / 1000 END as blockRatio;";
+                String cypher = "MATCH (n:Account{id:%d}) WITH n OPTIONAL MATCH (n)<-[e:transfer]-(m:Account) WHERE e.amount > %f AND e.timestamp > %d AND e.timestamp < %d AND m.isBlocked=true WITH n, count(m) * 1.0 as numM OPTIONAL MATCH (n)<-[e:transfer]-(m:Account) WITH count(m) as numIn, numM RETURN CASE WHEN numIn = 0 THEN -1 ELSE round(numM / numIn * 1000) / 1000 END as blockRatio;";
                 long startTime = sr3.getStartTime().getTime();
                 long endTime = sr3.getEndTime().getTime();
                 double threshold = sr3.getThreshold();
                 cypher = String.format(
                         cypher,
-                        sr3.getId(), threshold, startTime, endTime, sr3.getId());
+                        sr3.getId(), threshold, startTime, endTime);
                 String graph = "default";
                 String res = client.callCypher(cypher, graph, 0);
                 ArrayList<SimpleRead3Result> results = new ArrayList<>();

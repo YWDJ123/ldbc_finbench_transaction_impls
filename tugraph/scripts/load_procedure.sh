@@ -4,6 +4,6 @@ cd $SCRIPT_DIR/../procedures/cpp
 for i in trw1 trw2 trw3; do
     python3 install.py $ENDPOINT $i RW
 done
-for i in tcr8; do
+for i in tcr3 tcr8; do
     python3 install.py $ENDPOINT $i RO
 done

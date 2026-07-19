@@ -8,8 +8,8 @@ def to_timestamp(date):
     return str(int(time.mktime(dt.timetuple()) * 1000 + (dt.microsecond / 1000))-time.altzone*1000)
 
 def convert_file(in_file, out_file):
-    out = open(out_file, 'w')
-    with open(in_file, 'r') as f:
+    out = open(out_file, 'w', encoding='utf-8')
+    with open(in_file, 'r', encoding='utf-8') as f:
         ts_pos = []
         for i, line in enumerate(f):
             fields = line.strip('\n').split('|')
